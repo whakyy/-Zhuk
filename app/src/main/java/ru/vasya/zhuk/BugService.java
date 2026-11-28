@@ -21,6 +21,8 @@ public class BugService extends Service {
     private WindowManager.LayoutParams bp, sp;
     private float x = 100, y = 300, tx = 300, ty = 600, d;
     private int ticks;
+    private boolean held, dragged;
+    private float downX, downY, startX, startY;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -34,7 +36,36 @@ public class BugService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         d = getResources().getDisplayMetrics().density;
         bug = new BugView(this);
-        bug.setOnClickListener(v -> openClaude());
+        // короткое нажатие открывает Claude, движение пальцем таскает жука
+        bug.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    held = true;
+                    dragged = false;
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    startX = x;
+                    startY = y;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    float mx = e.getRawX() - downX, my = e.getRawY() - downY;
+                    if (Math.hypot(mx, my) > ViewConfiguration.get(this).getScaledTouchSlop()) dragged = true;
+                    if (dragged) {
+                        x = startX + mx;
+                        y = startY + my;
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    held = false;
+                    if (dragged) {
+                        tx = x;
+                        ty = y;
+                    } else if (e.getActionMasked() == MotionEvent.ACTION_UP) openClaude();
+                    break;
+            }
+            return true;
+        });
         say = new TextView(this);
         say.setText(PHRASES[0]);
         say.setTextColor(Color.BLACK);
@@ -62,7 +93,9 @@ public class BugService extends Service {
             int sw = getResources().getDisplayMetrics().widthPixels;
             int sh = getResources().getDisplayMetrics().heightPixels;
             float dx = tx - x, dy = ty - y, len = (float) Math.hypot(dx, dy);
-            if (len < 8 * d) {
+            if (held) {
+                // пока держат, жук сам не ползёт
+            } else if (len < 8 * d) {
                 tx = r.nextInt(Math.max(1, sw - bp.width));
                 ty = r.nextInt(Math.max(1, sh - 2 * bp.height));
             } else {
