@@ -12,15 +12,16 @@ import java.util.Random;
 
 public class BugService extends Service {
     private static final String[] PHRASES = {"Вась, привет!", "Ползу по делам…", "Нажми на меня!",
-            "Я не баг, я фича", "Чем помочь?", "Щекотно!", "А крошек нет?"};
-    private final Handler h = new Handler(Looper.getMainLooper());
+            "Я не баг, я фича", "Чем помочь?", "Щекотно!", "А крошек нет?",
+            "Вась!", "лалка", "Клод!", "Вайбкод!", "Победа!", "газява", "кирики", "хрумки"};
     private final Random r = new Random();
     private WindowManager wm;
     private View bug;
     private TextView say;
     private WindowManager.LayoutParams bp, sp;
     private float x = 100, y = 300, tx = 300, ty = 600, d;
-    private int ticks;
+    private long lastFrame;
+    private float sinceSay, heading, speed, walk;
     private boolean held, dragged;
     private float downX, downY, startX, startY;
 
@@ -77,7 +78,7 @@ public class BugService extends Service {
         sp.alpha = 0.8f;
         wm.addView(bug, bp);
         wm.addView(say, sp);
-        h.post(step);
+        Choreographer.getInstance().postFrameCallback(step);
     }
 
     private WindowManager.LayoutParams params(int w, int ht, int flags) {
@@ -88,22 +89,39 @@ public class BugService extends Service {
         return p;
     }
 
-    private final Runnable step = new Runnable() {
-        @Override public void run() {
+    private final Choreographer.FrameCallback step = new Choreographer.FrameCallback() {
+        @Override public void doFrame(long now) {
+            float dt = lastFrame == 0 ? 0 : Math.min(0.05f, (now - lastFrame) / 1e9f);
+            lastFrame = now;
             int sw = getResources().getDisplayMetrics().widthPixels;
             int sh = getResources().getDisplayMetrics().heightPixels;
             float dx = tx - x, dy = ty - y, len = (float) Math.hypot(dx, dy);
-            if (held) {
-                // пока держат, жук сам не ползёт
-            } else if (len < 8 * d) {
-                tx = r.nextInt(Math.max(1, sw - bp.width));
-                ty = r.nextInt(Math.max(1, sh - 2 * bp.height));
-            } else {
-                x += dx / len * 2 * d;
-                y += dy / len * 2 * d;
-                bug.setRotation((float) Math.toDegrees(Math.atan2(dy, dx)) + 90);
+            float want = 0;
+            if (!held) {
+                if (len < 24 * d) {
+                    tx = r.nextInt(Math.max(1, sw - bp.width));
+                    ty = r.nextInt(Math.max(1, sh - 2 * bp.height));
+                } else {
+                    want = 70 * d;
+                    float turn = (float) Math.atan2(dy, dx) - heading;
+                    turn = (float) Math.atan2(Math.sin(turn), Math.cos(turn));
+                    heading += turn * Math.min(1, 5 * dt);
+                }
             }
-            if (++ticks % 100 == 0) say.setText(PHRASES[r.nextInt(PHRASES.length)]);
+            // плавный разгон и торможение
+            speed = held ? 0 : speed + (want - speed) * Math.min(1, 4 * dt);
+            if (!held) {
+                x += Math.cos(heading) * speed * dt;
+                y += Math.sin(heading) * speed * dt;
+            }
+            walk += dt * (held ? 22 : 4 + speed / d * 0.2f);
+            ((BugView) bug).walk = walk;
+            bug.setRotation((float) Math.toDegrees(heading) + 90);
+            sinceSay += dt;
+            if (sinceSay >= 3) {
+                sinceSay = 0;
+                say.setText(PHRASES[r.nextInt(PHRASES.length)]);
+            }
             bp.x = (int) x;
             bp.y = (int) y;
             sp.x = Math.max(0, Math.min(sw - say.getWidth(), bp.x));
@@ -111,7 +129,7 @@ public class BugService extends Service {
             wm.updateViewLayout(bug, bp);
             wm.updateViewLayout(say, sp);
             bug.invalidate();
-            h.postDelayed(this, 30);
+            Choreographer.getInstance().postFrameCallback(this);
         }
     };
 
@@ -122,7 +140,7 @@ public class BugService extends Service {
     }
 
     @Override public void onDestroy() {
-        h.removeCallbacks(step);
+        Choreographer.getInstance().removeFrameCallback(step);
         wm.removeView(bug);
         wm.removeView(say);
         super.onDestroy();
@@ -132,6 +150,7 @@ public class BugService extends Service {
     static class BugView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float angle;
+        float walk;
         BugView(Context c) { super(c); }
         @Override public void setRotation(float a) { angle = a; }
         @Override protected void onDraw(Canvas c) {
@@ -139,7 +158,7 @@ public class BugService extends Service {
             c.rotate(angle, 50, 50);
             p.setColor(Color.BLACK);
             p.setStrokeWidth(5);
-            float s = (SystemClock.uptimeMillis() / 120 % 2 == 0) ? 5 : -5;
+            float s = 6 * (float) Math.sin(walk);
             for (int k = 0; k < 3; k++) {
                 float ly = 35 + k * 18, off = k % 2 == 0 ? s : -s;
                 c.drawLine(50, ly, 14, ly + off, p);
